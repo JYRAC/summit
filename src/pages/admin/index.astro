@@ -8,15 +8,38 @@ import Layout from "../../layouts/Layout.astro";
   description="現地受付チェックインおよび参加者・証明書発行状況の管理画面"
 >
   <main class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
-    <header class="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <p class="text-xs font-bold tracking-wider text-blue-700 uppercase">ADMIN / CHECK-IN</p>
-        <h1 class="text-2xl font-black text-slate-900 sm:text-3xl">受付・運営管理</h1>
-      </div>
-      <div id="admin-operator" class="text-xs text-slate-600">
-        認証状態を確認中...
-      </div>
+    <header class="mb-6">
+      <p class="text-xs font-bold tracking-wider text-blue-700 uppercase">ADMIN / CHECK-IN</p>
+      <h1 class="text-2xl font-black text-slate-900 sm:text-3xl">受付・運営管理</h1>
     </header>
+
+    <!-- 管理トークン認証 -->
+    <section class="mb-6 rounded-2xl border border-slate-200 bg-white/90 p-4 shadow-sm backdrop-blur">
+      <div class="flex flex-col gap-3 sm:flex-row">
+        <label class="sr-only" for="admin-token-input">管理トークン</label>
+        <input
+          id="admin-token-input"
+          type="password"
+          autocomplete="off"
+          placeholder="管理トークン（ADMIN_TOKEN）を入力..."
+          class="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+        />
+        <button
+          id="connect-btn"
+          type="button"
+          class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-blue-700"
+        >
+          認証して読み込み
+        </button>
+        <button
+          id="logout-btn"
+          type="button"
+          class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
+        >
+          ログアウト
+        </button>
+      </div>
+    </section>
 
     <!-- 検索・フィルタ -->
     <section class="mb-6 rounded-2xl border border-slate-200 bg-white/90 p-4 shadow-sm backdrop-blur">
@@ -36,10 +59,10 @@ import Layout from "../../layouts/Layout.astro";
           再読み込み
         </button>
       </div>
-      <p id="status-message" class="mt-2 text-xs text-slate-500" aria-live="polite"></p>
+      <p id="status-message" class="mt-2 text-xs text-slate-600" aria-live="polite"></p>
     </section>
 
-    <!-- 参加者一覧（受付操作） -->
+    <!-- 参加者一覧 -->
     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-sm">
       <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
@@ -55,7 +78,7 @@ import Layout from "../../layouts/Layout.astro";
           <tbody id="participants-tbody" class="divide-y divide-slate-100">
             <tr>
               <td colspan="5" class="px-4 py-8 text-center text-slate-500">
-                読み込み中...
+                上の欄に管理トークンを入力して「認証して読み込み」を押してください。
               </td>
             </tr>
           </tbody>
@@ -65,12 +88,17 @@ import Layout from "../../layouts/Layout.astro";
   </main>
 
   <script>
-    const API_BASE = "/api/admin";
+    // 自分の実際の Worker URL に書き換えてください（末尾スラッシュなし）
+    const API_BASE = "https://summit-admin-worker.xxxx.workers.dev/api/admin";
+    const STORAGE_KEY = "summit_admin_token";
+
+    const tokenInput = document.getElementById("admin-token-input");
+    const connectBtn = document.getElementById("connect-btn");
+    const logoutBtn = document.getElementById("logout-btn");
     const tbody = document.getElementById("participants-tbody");
     const searchInput = document.getElementById("search-input");
     const reloadBtn = document.getElementById("reload-btn");
     const statusMessage = document.getElementById("status-message");
-    const operatorEl = document.getElementById("admin-operator");
 
     interface Participant {
       id: string;
@@ -83,6 +111,15 @@ import Layout from "../../layouts/Layout.astro";
     }
 
     let participants: Participant[] = [];
+
+    function getToken(): string {
+      const inputVal = tokenInput instanceof HTMLInputElement ? tokenInput.value.trim() : "";
+      if (inputVal) {
+        sessionStorage.setItem(STORAGE_KEY, inputVal);
+        return inputVal;
+      }
+      return sessionStorage.getItem(STORAGE_KEY) || "";
+    }
 
     function escapeHtml(value: string): string {
       return value
@@ -168,49 +205,49 @@ import Layout from "../../layouts/Layout.astro";
     }
 
     async function loadParticipants() {
+      const token = getToken();
+      if (!token) {
+        if (statusMessage) statusMessage.textContent = "管理トークンを入力してください。";
+        return;
+      }
+
       if (statusMessage) statusMessage.textContent = "データを取得中...";
       try {
         const res = await fetch(`${API_BASE}/participants`, {
-          credentials: "include",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         });
-        if (res.status === 401 || res.status === 403) {
-          if (operatorEl) operatorEl.textContent = "権限がありません";
-          if (tbody) {
-            tbody.innerHTML = `
-              <tr>
-                <td colspan="5" class="px-4 py-8 text-center text-rose-700 font-bold">
-                  管理権限が確認できません（401/403）。許可されたアカウントでログインしてください。
-                </td>
-              </tr>
-            `;
-          }
-          if (statusMessage) statusMessage.textContent = "";
+        if (res.status === 403) {
+          sessionStorage.removeItem(STORAGE_KEY);
+          if (statusMessage) statusMessage.textContent = "トークンが正しくありません（403 Forbidden）。";
           return;
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         participants = Array.isArray(data.participants) ? data.participants : [];
-        if (operatorEl && data.operatorEmail) {
-          operatorEl.textContent = `担当: ${data.operatorEmail}`;
-        }
         renderRows();
         if (statusMessage) {
           statusMessage.textContent = `全 ${participants.length} 件を表示中`;
         }
-      } catch (err) {
+      } catch {
         if (statusMessage) {
-          statusMessage.textContent = "取得に失敗しました。通信またはAPI状態を確認してください。";
+          statusMessage.textContent = "取得に失敗しました。WorkerのURL・CORS・通信状態を確認してください。";
         }
       }
     }
 
     async function toggleCheckin(id: string, checkedIn: boolean, btn: HTMLButtonElement) {
+      const token = getToken();
+      if (!token) return;
       btn.disabled = true;
       try {
         const res = await fetch(`${API_BASE}/checkin`, {
           method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({ participantId: id, checkedIn }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -230,8 +267,29 @@ import Layout from "../../layouts/Layout.astro";
       }
     }
 
-    searchInput?.addEventListener("input", renderRows);
+    connectBtn?.addEventListener("click", loadParticipants);
     reloadBtn?.addEventListener("click", loadParticipants);
-    loadParticipants();
+    searchInput?.addEventListener("input", renderRows);
+    logoutBtn?.addEventListener("click", () => {
+      sessionStorage.removeItem(STORAGE_KEY);
+      if (tokenInput instanceof HTMLInputElement) tokenInput.value = "";
+      participants = [];
+      if (tbody) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" class="px-4 py-8 text-center text-slate-500">
+              ログアウトしました。
+            </td>
+          </tr>
+        `;
+      }
+      if (statusMessage) statusMessage.textContent = "ログアウトしました。";
+    });
+
+    const saved = sessionStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      if (tokenInput instanceof HTMLInputElement) tokenInput.value = saved;
+      loadParticipants();
+    }
   </script>
 </Layout>
