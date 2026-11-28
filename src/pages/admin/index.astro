@@ -1,0 +1,237 @@
+---
+// src/pages/admin/index.astro
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout
+  title="受付・運営管理 | 生徒会防災サミット"
+  description="現地受付チェックインおよび参加者・証明書発行状況の管理画面"
+>
+  <main class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
+    <header class="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p class="text-xs font-bold tracking-wider text-blue-700 uppercase">ADMIN / CHECK-IN</p>
+        <h1 class="text-2xl font-black text-slate-900 sm:text-3xl">受付・運営管理</h1>
+      </div>
+      <div id="admin-operator" class="text-xs text-slate-600">
+        認証状態を確認中...
+      </div>
+    </header>
+
+    <!-- 検索・フィルタ -->
+    <section class="mb-6 rounded-2xl border border-slate-200 bg-white/90 p-4 shadow-sm backdrop-blur">
+      <div class="flex flex-col gap-3 sm:flex-row">
+        <label class="sr-only" for="search-input">氏名またはメールアドレスで検索</label>
+        <input
+          id="search-input"
+          type="search"
+          placeholder="氏名・メール・学校名で検索..."
+          class="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+        />
+        <button
+          id="reload-btn"
+          type="button"
+          class="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+        >
+          再読み込み
+        </button>
+      </div>
+      <p id="status-message" class="mt-2 text-xs text-slate-500" aria-live="polite"></p>
+    </section>
+
+    <!-- 参加者一覧（受付操作） -->
+    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-sm">
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+          <thead class="bg-slate-50 text-xs font-bold text-slate-600">
+            <tr>
+              <th class="px-4 py-3">参加者</th>
+              <th class="px-4 py-3">区分</th>
+              <th class="px-4 py-3">振り返り</th>
+              <th class="px-4 py-3">現地受付</th>
+              <th class="px-4 py-3 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="participants-tbody" class="divide-y divide-slate-100">
+            <tr>
+              <td colspan="5" class="px-4 py-8 text-center text-slate-500">
+                読み込み中...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = "/api/admin";
+    const tbody = document.getElementById("participants-tbody");
+    const searchInput = document.getElementById("search-input");
+    const reloadBtn = document.getElementById("reload-btn");
+    const statusMessage = document.getElementById("status-message");
+    const operatorEl = document.getElementById("admin-operator");
+
+    interface Participant {
+      id: string;
+      name: string;
+      email: string;
+      affiliation?: string;
+      participationType: "onsite" | "online";
+      checkedIn: boolean;
+      feedbackSubmitted: boolean;
+    }
+
+    let participants: Participant[] = [];
+
+    function escapeHtml(value: string): string {
+      return value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    function renderRows() {
+      if (!tbody) return;
+      const q = (searchInput instanceof HTMLInputElement ? searchInput.value : "")
+        .trim()
+        .toLowerCase();
+
+      const filtered = participants.filter((p) => {
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.email.toLowerCase().includes(q) ||
+          (p.affiliation ?? "").toLowerCase().includes(q)
+        );
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" class="px-4 py-8 text-center text-slate-500">
+              該当する参加者がいません。
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered
+        .map((p) => {
+          const typeLabel = p.participationType === "onsite" ? "現地" : "オンライン";
+          const feedbackBadge = p.feedbackSubmitted
+            ? `<span class="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">提出済</span>`
+            : `<span class="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">未提出</span>`;
+
+          const checkinBadge = p.checkedIn
+            ? `<span class="inline-block rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">受付済</span>`
+            : `<span class="inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">未受付</span>`;
+
+          const actionLabel = p.checkedIn ? "受付取消" : "チェックイン";
+
+          return `
+            <tr class="hover:bg-slate-50/80">
+              <td class="px-4 py-3">
+                <div class="font-bold text-slate-900">${escapeHtml(p.name)}</div>
+                <div class="text-xs text-slate-500">${escapeHtml(p.email)}</div>
+                ${p.affiliation ? `<div class="text-xs text-slate-500">${escapeHtml(p.affiliation)}</div>` : ""}
+              </td>
+              <td class="px-4 py-3 text-xs font-bold text-slate-700">${typeLabel}</td>
+              <td class="px-4 py-3">${feedbackBadge}</td>
+              <td class="px-4 py-3">${checkinBadge}</td>
+              <td class="px-4 py-3 text-right">
+                <button
+                  type="button"
+                  data-id="${escapeHtml(p.id)}"
+                  data-next="${String(!p.checkedIn)}"
+                  class="checkin-btn rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-slate-100"
+                >
+                  ${actionLabel}
+                </button>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      tbody.querySelectorAll<HTMLButtonElement>(".checkin-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.id;
+          const nextCheckedIn = btn.dataset.next === "true";
+          if (!id) return;
+          await toggleCheckin(id, nextCheckedIn, btn);
+        });
+      });
+    }
+
+    async function loadParticipants() {
+      if (statusMessage) statusMessage.textContent = "データを取得中...";
+      try {
+        const res = await fetch(`${API_BASE}/participants`, {
+          credentials: "include",
+        });
+        if (res.status === 401 || res.status === 403) {
+          if (operatorEl) operatorEl.textContent = "権限がありません";
+          if (tbody) {
+            tbody.innerHTML = `
+              <tr>
+                <td colspan="5" class="px-4 py-8 text-center text-rose-700 font-bold">
+                  管理権限が確認できません（401/403）。許可されたアカウントでログインしてください。
+                </td>
+              </tr>
+            `;
+          }
+          if (statusMessage) statusMessage.textContent = "";
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        participants = Array.isArray(data.participants) ? data.participants : [];
+        if (operatorEl && data.operatorEmail) {
+          operatorEl.textContent = `担当: ${data.operatorEmail}`;
+        }
+        renderRows();
+        if (statusMessage) {
+          statusMessage.textContent = `全 ${participants.length} 件を表示中`;
+        }
+      } catch (err) {
+        if (statusMessage) {
+          statusMessage.textContent = "取得に失敗しました。通信またはAPI状態を確認してください。";
+        }
+      }
+    }
+
+    async function toggleCheckin(id: string, checkedIn: boolean, btn: HTMLButtonElement) {
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/checkin`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ participantId: id, checkedIn }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        participants = participants.map((p) =>
+          p.id === id ? { ...p, checkedIn } : p
+        );
+        renderRows();
+        if (statusMessage) {
+          statusMessage.textContent = checkedIn ? "チェックインを更新しました。" : "受付状態を戻しました。";
+        }
+      } catch {
+        if (statusMessage) {
+          statusMessage.textContent = "更新に失敗しました。再試行してください。";
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    searchInput?.addEventListener("input", renderRows);
+    reloadBtn?.addEventListener("click", loadParticipants);
+    loadParticipants();
+  </script>
+</Layout>
