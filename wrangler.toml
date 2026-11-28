@@ -1,0 +1,11 @@
+name = "summit-admin-worker"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://summit.jyrac.stki.org"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "summit_db"
+database_id = "8b563bde-83e2-4732-8b71-cab6f13c9776"
